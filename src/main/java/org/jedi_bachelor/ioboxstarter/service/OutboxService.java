@@ -2,150 +2,175 @@ package org.jedi_bachelor.ioboxstarter.service;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Objects;
 import lombok.extern.slf4j.Slf4j;
 import org.jedi_bachelor.ioboxstarter.brokers.BrokerStrategy;
+import org.jedi_bachelor.ioboxstarter.constants.MeterConstants;
 import org.jedi_bachelor.ioboxstarter.db.domain.DlqMessage;
 import org.jedi_bachelor.ioboxstarter.db.domain.OutboxMessage;
 import org.jedi_bachelor.ioboxstarter.db.port.PortDlqRepository;
 import org.jedi_bachelor.ioboxstarter.db.port.PortOutboxRepository;
+import org.jedi_bachelor.ioboxstarter.db.status.OutboxMessageStatus;
+import org.jedi_bachelor.ioboxstarter.db.transaction.IoboxTransactionManager;
+import org.jedi_bachelor.ioboxstarter.properties.DlqProperties;
 import org.jedi_bachelor.ioboxstarter.properties.OutboxProperties;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
-import java.util.List;
-
 @Service
 @Slf4j
 public class OutboxService {
 
-    private final PortOutboxRepository repository;
+  private final PortOutboxRepository repository;
 
-    private final PortDlqRepository deadLettersRepository;
+  private final PortDlqRepository deadLettersRepository;
 
-    private final OutboxProperties properties;
+  private final OutboxProperties properties;
 
-    private final BrokerStrategy brokerStrategy;
+  private final DlqProperties dlqProperties;
 
-    private final Counter outboxMessageCounter;
+  private final BrokerStrategy brokerStrategy;
 
-    public OutboxService(PortOutboxRepository repository,
-                         PortDlqRepository deadLettersRepository,
-                         OutboxProperties properties,
-                         BrokerStrategy brokerStrategy,
-                         MeterRegistry meterRegistry) {
-        this.repository = repository;
-        this.deadLettersRepository = deadLettersRepository;
-        this.properties = properties;
-        this.brokerStrategy = brokerStrategy;
+  private final Counter outboxMessageCounter;
 
-        this.outboxMessageCounter = meterRegistry.counter("spring.iobox.outbox.message.amount");
-    }
+  private final IoboxTransactionManager transactionManager;
 
-    @Transactional
-    public OutboxMessage save(final String topic, final String payload) {
-        OutboxMessage message = new OutboxMessage(topic, payload);
+  public OutboxService(
+      PortOutboxRepository repository,
+      PortDlqRepository deadLettersRepository,
+      OutboxProperties properties,
+      BrokerStrategy brokerStrategy,
+      MeterRegistry meterRegistry,
+      DlqProperties dlqProperties,
+      IoboxTransactionManager transactionManager) {
+    this.repository = repository;
+    this.deadLettersRepository = deadLettersRepository;
+    this.properties = properties;
+    this.brokerStrategy = brokerStrategy;
+    this.dlqProperties = dlqProperties;
+    this.transactionManager = transactionManager;
 
-        return this.repository.save(message);
-    }
+    this.outboxMessageCounter = meterRegistry.counter(MeterConstants.SPRING_OUTBOX_MESSAGE_AMOUNT_NAME);
+  }
 
-    @Transactional
-    public OutboxMessage save(final OutboxMessage message) {
-        return this.repository.save(message);
-    }
+  public OutboxMessage save(final String topic, final String payload) {
+    Objects.requireNonNull(payload, "Payload can't be null");
+    Objects.requireNonNull(topic, "Topic can't be null");
 
-    @Transactional
-    public boolean processMessage(final OutboxMessage message) {
-        try {
-            log.debug("Processing outbox message: {}", message.getMessageId());
+    OutboxMessage message = new OutboxMessage(topic, payload);
 
-            brokerStrategy.publish(message);
-            message.markAsPublished();
+    return transactionManager.execute(() -> repository.save(message));
+  }
 
-            try {
-                repository.save(message);
-            } catch (OptimisticLockingFailureException e) {
-                log.warn("Outbox message {} was already processed by another instance. Skipping.", message.getMessageId());
-                return false;
-            }
+  @Transactional
+  public OutboxMessage save(final OutboxMessage message) {
+    return repository.save(message);
+  }
 
-            outboxMessageCounter.increment();
+  public boolean processMessage(OutboxMessage message) {
+    Objects.requireNonNull(message, "Message can't be null");
 
-            log.info("Outbox message {} published successfully", message.getMessageId());
-            return true;
+    try {
+      log.debug("Processing outbox message: {}", message.getMessageId());
 
-        } catch (Exception e) {
-            log.error("Error publishing message {}", message.getMessageId(), e);
+      if (!message.setStatus(OutboxMessageStatus.PENDING)) {
+        log.warn(
+            "Cannot transition DLQ message {} to PENDING, current status: {}",
+            message.getId(),
+            message.getStatus());
+        return false;
+      }
 
-            message.markAsFailed(e.getMessage());
+      brokerStrategy.publish(message);
+      message.markAsPublished();
 
-            if (message.getRetryCount() >= this.properties.getMaxRetries()) {
-                DlqMessage deadLettersEntity = convertMessageToDeadLetter(message);
+      try {
+        transactionManager.execute(() -> repository.save(message));
+      } catch (OptimisticLockingFailureException e) {
+        log.warn(
+            "Outbox message {} was already processed by another instance. Skipping.",
+            message.getMessageId());
+        return false;
+      }
 
-                deadLettersEntity.setErrorMessage(e.getMessage());
-                deadLettersRepository.save(deadLettersEntity);
-                brokerStrategy.publishDeadLetter(deadLettersEntity);
+      outboxMessageCounter.increment();
 
-                this.repository.delete(message);
-                log.error("Message {} reached max retries, sent to DLQ", message.getMessageId());
-            } else {
-                this.repository.save(message);
-            }
+      log.info("Outbox message {} published successfully", message.getMessageId());
+      return true;
 
+    } catch (Exception e) {
+      log.error("Error publishing message {}", message.getMessageId(), e);
+
+      message.markAsFailed(e.getMessage());
+
+      if (message.getRetryCount() >= properties.getMaxRetries()) {
+        message.setStatus(OutboxMessageStatus.COMPLETELY_FAILED);
+        if (dlqProperties.getEnabled()) {
+          message.setErrorMessage(e.getMessage());
+          DlqMessage deadLettersEntity = DlqMessage.fromOutbox(message);
+
+          try {
+            transactionManager.executeWithoutResult(() -> {
+              deadLettersRepository.save(deadLettersEntity);
+              repository.delete(message);
+            });
+
+            brokerStrategy.publishDeadLetter(deadLettersEntity);
+
+            log.error("Message {} reached max retries, sent to DLQ", message.getMessageId());
+          } catch (Exception ex) {
+            log.error("Failed to move message {} to DLQ database", message.getMessageId(), ex);
             return false;
+          }
+        } else {
+          log.error(
+              "Message {} reached max retries, message marked as COMPLETELY_FAILED",
+              message.getMessageId());
         }
+      } else {
+        transactionManager.executeWithoutResult(() -> repository.save(message));
+      }
+
+      return false;
+    }
+  }
+
+  @Transactional(readOnly = true)
+  public List<OutboxMessage> getUnpublishedMessages() {
+    if (properties.getDeduplicationEnabled()) {
+      return repository.findLatestUnpublishedMessages();
     }
 
-    @Transactional(readOnly = true)
-    public List<OutboxMessage> getUnpublishedMessages() {
-        if (this.properties.getDeduplicationEnabled()) {
-            return this.repository.findLatestUnpublishedMessages();
-        }
+    return repository.findUnpublishedOrderByCreatedAtAsc();
+  }
 
-        return this.repository.findUnpublishedOrderByCreatedAtAsc();
+  @Transactional
+  public void cleanupOldMessages() {
+    try {
+      LocalDateTime olderThan = LocalDateTime.now().minusDays(properties.getRetentionDays());
+
+      int deleted = repository.deleteProcessedOlderThan(olderThan);
+      log.info("Deleted {} old outbox messages", deleted);
+    } catch (UnsupportedOperationException ex) {
+      log.warn("DB type don't support cleanup of old messages. It will deleted by TTL.");
     }
+  }
 
-    @Transactional
-    public int cleanupOldMessages() {
-        try {
-            LocalDateTime olderThan = LocalDateTime.now()
-                    .minus(properties.getRetentionDays(), ChronoUnit.DAYS);
-
-            int deleted = repository.deleteProcessedOlderThan(olderThan);
-            log.info("Deleted {} old outbox messages", deleted);
-            return deleted;
-        } catch (UnsupportedOperationException ex) {
-            log.warn("DB type don't support cleanup of old messages. It will deleted by TTL.");
-            return -1;
-        }
+  @Transactional
+  public void cleanupFailedMessages() {
+    try {
+      int deleted = repository.deleteFailedMessages(properties.getMaxRetries());
+      log.info("Deleted {} failed outbox messages", deleted);
+    } catch (UnsupportedOperationException ex) {
+      log.warn("DB type don't support cleanup of failed messages. It will deleted by TTL.");
     }
+  }
 
-    @Transactional
-    public int cleanupFailedMessages() {
-        try {
-            int deleted = this.repository.deleteFailedMessages(properties.getMaxRetries());
-            log.info("Deleted {} failed outbox messages", deleted);
-            return deleted;
-        } catch (UnsupportedOperationException ex) {
-            log.warn("DB type don't support cleanup of failed messages. It will deleted by TTL.");
-            return -1;
-        }
-    }
-
-    @Transactional(readOnly = true)
-    public List<OutboxMessage> getAllMessages() {
-        return repository.findAll();
-    }
-
-    private DlqMessage convertMessageToDeadLetter(final OutboxMessage outboxMessage) {
-        DlqMessage entity = new DlqMessage();
-
-        entity.setMessageId(outboxMessage.getMessageId());
-        entity.setErrorMessage(outboxMessage.getErrorMessage());
-        entity.setPayload(outboxMessage.getPayload());
-
-        return entity;
-    }
+  @Transactional(readOnly = true)
+  public List<OutboxMessage> getAllMessages() {
+    return repository.findAll();
+  }
 }

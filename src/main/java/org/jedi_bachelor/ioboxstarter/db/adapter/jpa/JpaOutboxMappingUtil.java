@@ -1,0 +1,44 @@
+package org.jedi_bachelor.ioboxstarter.db.adapter.jpa;
+
+import org.jedi_bachelor.ioboxstarter.db.domain.OutboxMessage;
+import org.jedi_bachelor.ioboxstarter.db.entity.jpa.JpaOutboxMessageEntity;
+
+public final class JpaOutboxMappingUtil {
+
+  private JpaOutboxMappingUtil() {}
+
+  public static JpaOutboxMessageEntity toEntity(OutboxMessage m) {
+    JpaOutboxMessageEntity e = new JpaOutboxMessageEntity();
+
+    e.setId(m.getId());
+    e.setMessageId(m.getMessageId());
+    e.setQueueName(m.getQueueName());
+    e.setPayload(m.getPayload());
+    e.setStatus(m.getStatus());
+    e.setCreatedAt(m.getCreatedAt());
+    e.setPublishedAt(m.getPublishedAt());
+    e.setRetryCount(m.getRetryCount());
+    e.setErrorMessage(m.getErrorMessage());
+    e.setVersion(m.getVersion());
+    e.setTopic(m.getQueueName());
+
+    return e;
+  }
+
+  public static OutboxMessage toDomain(JpaOutboxMessageEntity e) {
+    OutboxMessage m = new OutboxMessage();
+
+    m.setId(e.getId());
+    m.setMessageId(e.getMessageId());
+    m.setQueueName(e.getQueueName());
+    m.setPayload(e.getPayload());
+    m.setStatus(e.getStatus());
+    m.setCreatedAt(e.getCreatedAt());
+    m.setPublishedAt(e.getPublishedAt());
+    m.setRetryCount(e.getRetryCount());
+    m.setErrorMessage(e.getErrorMessage());
+    m.setVersion(e.getVersion());
+
+    return m;
+  }
+}

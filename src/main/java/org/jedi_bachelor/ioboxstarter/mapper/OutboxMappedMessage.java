@@ -1,31 +1,14 @@
 package org.jedi_bachelor.ioboxstarter.mapper;
 
 import com.fasterxml.jackson.annotation.JsonRawValue;
-import lombok.Data;
-
 import java.time.LocalDateTime;
 
-@Data
-public final class OutboxMappedMessage {
+import lombok.Builder;
+import org.jedi_bachelor.ioboxstarter.db.status.OutboxMessageStatus;
 
-    private String id;
-
-    private String messageId;
-
-    @JsonRawValue
-    private String payload;
-
-    private String topic;
-
-    private LocalDateTime createdAt;
-
-    private String errorMessage;
-
-    private boolean published;
-
-    private LocalDateTime publishedAt;
-
-    private int retryCount;
-
-    private Long version;
-}
+@Builder
+public record OutboxMappedMessage(
+        String id, String messageId, @JsonRawValue String payload, String topic, LocalDateTime createdAt,
+        String errorMessage, OutboxMessageStatus status, LocalDateTime publishedAt,
+        int retryCount, long version
+) { }

@@ -1,11 +1,11 @@
 package org.jedi_bachelor.ioboxstarter.db.entity.jpa;
 
 import jakarta.persistence.*;
-import lombok.Getter;
-import lombok.Setter;
-
 import java.time.LocalDateTime;
 import java.util.UUID;
+import lombok.Getter;
+import lombok.Setter;
+import org.jedi_bachelor.ioboxstarter.db.status.DeadLetterStatus;
 
 @Entity
 @Table(name = "dlq_message")
@@ -26,8 +26,15 @@ public class JpaDlqMessageEntity {
     @Column(name = "error_message")
     private String errorMessage;
 
-    @Column(name = "published")
-    private boolean published = false;
+    @Column(name = "queue_name")
+    private String queueName;
+
+    @Column(name = "consumer_group")
+    private String consumerGroup;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status")
+    private DeadLetterStatus status = DeadLetterStatus.NEW;
 
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
@@ -35,12 +42,8 @@ public class JpaDlqMessageEntity {
     @Column(name = "published_at")
     private LocalDateTime publishedAt;
 
-    public void markAsPublished() {
-        published = true;
-        publishedAt = LocalDateTime.now();
-    }
-
     @PrePersist
+    @SuppressWarnings("UnusedDeclaration")
     protected void onCreate() {
         this.createdAt = LocalDateTime.now();
     }

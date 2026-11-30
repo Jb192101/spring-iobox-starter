@@ -2,48 +2,67 @@ package org.jedi_bachelor.ioboxstarter.service;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.jedi_bachelor.ioboxstarter.brokers.BrokerStrategy;
+import org.jedi_bachelor.ioboxstarter.constants.MeterConstants;
 import org.jedi_bachelor.ioboxstarter.db.domain.DlqMessage;
 import org.jedi_bachelor.ioboxstarter.db.port.PortDlqRepository;
+import org.jedi_bachelor.ioboxstarter.db.status.DeadLetterStatus;
+import org.jedi_bachelor.ioboxstarter.db.transaction.IoboxTransactionManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.util.List;
 
 @Service
 @Slf4j
 public class DlqService {
 
-    private final PortDlqRepository deadLettersRepository;
+  private final PortDlqRepository deadLettersRepository;
 
-    private final BrokerStrategy brokerStrategy;
+  private final BrokerStrategy brokerStrategy;
 
-    private final Counter dlqCounter;
+  private final Counter dlqCounter;
 
-    public DlqService(PortDlqRepository dlqRepository, BrokerStrategy brokerStrategy, MeterRegistry meterRegistry) {
-        this.deadLettersRepository = dlqRepository;
-        this.brokerStrategy = brokerStrategy;
+  private final IoboxTransactionManager transactionManager;
 
-        this.dlqCounter = meterRegistry.counter("spring.iobox.dlq.message.amount");
+  public DlqService(
+          PortDlqRepository dlqRepository, BrokerStrategy brokerStrategy, MeterRegistry meterRegistry, IoboxTransactionManager transactionManager) {
+    this.deadLettersRepository = dlqRepository;
+    this.brokerStrategy = brokerStrategy;
+    this.transactionManager = transactionManager;
+
+    this.dlqCounter = meterRegistry.counter(MeterConstants.SPRING_DLQ_MESSAGE_AMOUNT_NAME);
+  }
+
+  public void process(final DlqMessage message) {
+    if (!message.setStatus(DeadLetterStatus.PENDING)) {
+      log.warn(
+          "Cannot transition DLQ message {} to PENDING, current status: {}",
+          message.getId(),
+          message.getStatus());
+      return;
     }
 
-    @Transactional
-    public void process(final DlqMessage message) {
-        this.brokerStrategy.publishDeadLetter(message);
+    try {
+      brokerStrategy.publishDeadLetter(message);
 
-        message.markAsPublished();
+      message.markAsPublished();
 
-        this.deadLettersRepository.save(message);
+      transactionManager.executeWithoutResult(() -> deadLettersRepository.save(message));
 
-        dlqCounter.increment();
+      dlqCounter.increment();
+    } catch (Exception ex) {
+      log.error("Error during of processing {} message", message.getMessageId(), ex);
     }
+  }
 
-    public List<DlqMessage> findAll() {
-        return this.deadLettersRepository.findAll();
-    }
+  @Transactional(readOnly = true)
+  public List<DlqMessage> findAll() {
+    return deadLettersRepository.findAll();
+  }
 
-    public List<DlqMessage> findUnpublishedMessages() {
-        return this.deadLettersRepository.findUnpublishedMessages();
-    }
+  @Transactional(readOnly = true)
+  public List<DlqMessage> findUnpublishedMessages() {
+    return deadLettersRepository.findUnpublishedMessages();
+  }
 }

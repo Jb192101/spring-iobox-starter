@@ -1,11 +1,11 @@
 package org.jedi_bachelor.ioboxstarter.db.entity.jpa;
 
 import jakarta.persistence.*;
-import lombok.Getter;
-import lombok.Setter;
-
 import java.time.LocalDateTime;
 import java.util.UUID;
+import lombok.Getter;
+import lombok.Setter;
+import org.jedi_bachelor.ioboxstarter.db.status.InboxMessageStatus;
 
 @Entity
 @Table(name = "inbox_messages")
@@ -32,8 +32,9 @@ public class JpaInboxMessageEntity {
     @Column(name = "group_id")
     private String groupId = "default";
 
-    @Column(name = "processed")
-    private boolean processed = false;
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status")
+    private InboxMessageStatus status = InboxMessageStatus.NEW;
 
     @Column(name = "processed_at")
     private LocalDateTime processedAt;
@@ -48,21 +49,8 @@ public class JpaInboxMessageEntity {
     @Column(name = "version")
     private Long version;
 
-    public void markAsProcessed() {
-        this.processed = true;
-        this.processedAt = LocalDateTime.now();
-    }
-
-    public void markAsFailed(String errorMessage) {
-        this.errorMessage = errorMessage;
-        this.incrementRetries();
-    }
-
-    public void incrementRetries() {
-        this.retryCount++;
-    }
-
     @PrePersist
+    @SuppressWarnings("UnusedDeclaration")
     protected void onCreate() {
         this.createdAt = LocalDateTime.now();
     }

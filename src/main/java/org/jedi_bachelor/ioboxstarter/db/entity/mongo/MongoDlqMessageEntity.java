@@ -2,6 +2,7 @@ package org.jedi_bachelor.ioboxstarter.db.entity.mongo;
 
 import lombok.Getter;
 import lombok.Setter;
+import org.jedi_bachelor.ioboxstarter.db.status.DeadLetterStatus;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
@@ -14,24 +15,22 @@ import java.util.UUID;
 @Setter
 public class MongoDlqMessageEntity {
 
-    @Id
-    private String id;
+  @Id private String id;
 
-    @Indexed(unique = true)
-    private String messageId = UUID.randomUUID().toString();
+  @Indexed(unique = true)
+  private String messageId = UUID.randomUUID().toString();
 
-    private String payload;
+  private String payload;
 
-    private String errorMessage;
+  private String errorMessage;
 
-    private boolean published = false;
+  private String queueName;
 
-    private LocalDateTime createdAt = LocalDateTime.now();
+  private String consumerGroup;
 
-    private LocalDateTime publishedAt;
+  private DeadLetterStatus status = DeadLetterStatus.NEW;
 
-    public void markAsPublished() {
-        this.published = true;
-        this.publishedAt = LocalDateTime.now();
-    }
+  private LocalDateTime createdAt = LocalDateTime.now();
+
+  private LocalDateTime publishedAt;
 }

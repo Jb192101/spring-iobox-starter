@@ -14,44 +14,39 @@ import java.util.List;
 @Slf4j
 public class DlqScheduler {
 
-    private final DlqProperties properties;
+  private final DlqProperties properties;
 
-    private final DlqService dlqService;
+  private final DlqService dlqService;
 
-    public DlqScheduler(DlqProperties properties, DlqService dlqService) {
-        this.properties = properties;
-        this.dlqService = dlqService;
+  public DlqScheduler(DlqProperties properties, DlqService dlqService) {
+    this.properties = properties;
+    this.dlqService = dlqService;
+  }
+
+  @Scheduled(fixedDelayString = "${dlq.scheduler.interval:5000}")
+  @SchedulerLock(
+      name = "DlqScheduler_processDeadMessages",
+      lockAtMostFor = "PT10S",
+      lockAtLeastFor = "PT1S")
+  public void processDeadMessages() {
+    try {
+      List<DlqMessage> messages = dlqService.findUnpublishedMessages();
+
+      if (messages.isEmpty()) {
+        log.debug("No unprocessed DLQ messages");
+        return;
+      }
+
+      log.info("Found {} unprocessed DLQ messages", messages.size());
+
+      for (DlqMessage message : messages) {
+        dlqService.process(message);
+      }
+
+      log.info("Dead letters was published to topic {}", properties.getDlqName());
+
+    } catch (Exception e) {
+      log.error("Error in DLQ scheduler: ", e);
     }
-
-    @Scheduled(fixedDelayString = "${dlq.scheduler.interval:5000}")
-    @SchedulerLock(
-            name = "DlqScheduler_processDeadMessages",
-            lockAtMostFor = "PT10S",
-            lockAtLeastFor = "PT1S"
-    )
-    public void processDeadMessages() {
-        if (!this.properties.getEnabled()) {
-            return;
-        }
-
-        try {
-            List<DlqMessage> messages = this.dlqService.findUnpublishedMessages();
-
-            if (messages.isEmpty()) {
-                log.debug("No unprocessed DLQ messages");
-                return;
-            }
-
-            log.info("Found {} unprocessed DLQ messages", messages.size());
-
-            for (DlqMessage message : messages) {
-                this.dlqService.process(message);
-            }
-
-            log.info("Dead letters was published to topic {}", this.properties.getDlqName());
-
-        } catch (Exception e) {
-            log.error("Error in DLQ scheduler", e);
-        }
-    }
+  }
 }

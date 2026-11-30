@@ -1,44 +1,59 @@
 package org.jedi_bachelor.ioboxstarter.db.domain;
 
-import lombok.Getter;
-import lombok.Setter;
-
 import java.time.LocalDateTime;
 import java.util.UUID;
+import lombok.Getter;
+import lombok.Setter;
+import org.jedi_bachelor.ioboxstarter.db.status.InboxMessageStatus;
 
 @Getter
 @Setter
 public final class InboxMessage {
 
-    private String id;
+  private String id;
 
-    private String payload;
+  private String payload;
 
-    private LocalDateTime createdAt = LocalDateTime.now();
+  private LocalDateTime createdAt = LocalDateTime.now();
 
-    private String messageId = UUID.randomUUID().toString();
+  private String messageId = UUID.randomUUID().toString();
 
-    private String queueName;
+  private String queueName;
 
-    private String groupId = "default";
+  private String groupId = "default";
 
-    private boolean processed = false;
+  private InboxMessageStatus status = InboxMessageStatus.NEW;
 
-    private LocalDateTime processedAt;
+  private LocalDateTime processedAt;
 
-    private String errorMessage;
+  private String errorMessage;
 
-    private int retryCount = 0;
+  private int retryCount = 0;
 
-    private Long version;
+  private Long version;
 
-    public void markAsProcessed() {
-        this.processed = true;
-        this.processedAt = LocalDateTime.now();
+  public boolean setStatus(InboxMessageStatus status) {
+    if (InboxMessageStatus.hasNextStep(this.status, status)) {
+      this.status = status;
+
+      return true;
+    } else {
+      return false;
     }
+  }
 
-    public void markAsFailed(String error) {
-        this.errorMessage = error;
-        this.retryCount++;
+  public void markAsProcessed() {
+    if (InboxMessageStatus.hasNextStep(status, InboxMessageStatus.PROCESSED)) {
+      status = InboxMessageStatus.PROCESSED;
+      processedAt = LocalDateTime.now();
     }
+  }
+
+  public void markAsFailed(String error) {
+    if (InboxMessageStatus.hasNextStep(status, InboxMessageStatus.FAILED)) {
+      status = InboxMessageStatus.FAILED;
+      errorMessage = error;
+      retryCount++;
+    }
+  }
 }

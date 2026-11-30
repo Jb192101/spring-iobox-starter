@@ -1,10 +1,10 @@
 package org.jedi_bachelor.ioboxstarter.db.domain;
 
-import lombok.Getter;
-import lombok.Setter;
-
 import java.time.LocalDateTime;
 import java.util.UUID;
+import lombok.Getter;
+import lombok.Setter;
+import org.jedi_bachelor.ioboxstarter.db.status.DeadLetterStatus;
 
 @Getter
 @Setter
@@ -18,23 +18,56 @@ public final class DlqMessage {
 
     private String errorMessage;
 
-    private boolean published = false;
+    private String queueName;
+
+    private String consumerGroup;
+
+    private DeadLetterStatus status = DeadLetterStatus.NEW;
 
     private LocalDateTime createdAt = LocalDateTime.now();
 
     private LocalDateTime publishedAt;
 
-    public static DlqMessage from(OutboxMessage outbox) {
-        DlqMessage d = new DlqMessage();
-        d.setMessageId(outbox.getMessageId());
-        d.setPayload(outbox.getPayload());
-        d.setErrorMessage(outbox.getErrorMessage());
-        return d;
+    public boolean setStatus(DeadLetterStatus status) {
+        if(DeadLetterStatus.hasNextStep(this.status, status)) {
+            this.status = status;
+
+            return true;
+        } else {
+            return false;
+        }
     }
 
     public void markAsPublished() {
-        this.published = true;
-        this.publishedAt = LocalDateTime.now();
+        if(DeadLetterStatus.hasNextStep(status, DeadLetterStatus.PUBLISHED)) {
+            status = DeadLetterStatus.PUBLISHED;
+            publishedAt = LocalDateTime.now();
+        }
+    }
+
+    public static DlqMessage fromInbox(final InboxMessage message) {
+        DlqMessage entity = new DlqMessage();
+
+        entity.setMessageId(message.getMessageId());
+        entity.setPayload(message.getPayload());
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setQueueName(message.getQueueName());
+        entity.setConsumerGroup(message.getGroupId());
+        entity.setErrorMessage(message.getErrorMessage());
+
+        return entity;
+    }
+
+    public static DlqMessage fromOutbox(final OutboxMessage message) {
+        DlqMessage entity = new DlqMessage();
+
+        entity.setMessageId(message.getMessageId());
+        entity.setPayload(message.getPayload());
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setQueueName(message.getQueueName());
+        entity.setErrorMessage(message.getErrorMessage());
+
+        return entity;
     }
 
     @Override
@@ -44,6 +77,10 @@ public final class DlqMessage {
                 ", messageId='" + messageId + '\'' +
                 ", payload='" + payload + '\'' +
                 ", errorMessage='" + errorMessage + '\'' +
+                ", queueName='" + queueName + '\'' +
+                ", status=" + status +
+                ", createdAt=" + createdAt +
+                ", publishedAt=" + publishedAt +
                 '}';
     }
 }

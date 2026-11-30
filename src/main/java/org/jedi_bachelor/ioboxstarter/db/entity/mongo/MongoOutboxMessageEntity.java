@@ -1,14 +1,14 @@
 package org.jedi_bachelor.ioboxstarter.db.entity.mongo;
 
+import java.time.LocalDateTime;
+import java.util.UUID;
 import lombok.Getter;
 import lombok.Setter;
+import org.jedi_bachelor.ioboxstarter.db.status.OutboxMessageStatus;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.Version;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
-
-import java.time.LocalDateTime;
-import java.util.UUID;
 
 @Document(collection = "outbox_messages")
 @Getter
@@ -23,7 +23,7 @@ public class MongoOutboxMessageEntity {
 
     private String payload;
 
-    private boolean published = false;
+    private OutboxMessageStatus status = OutboxMessageStatus.NEW;
 
     @Indexed
     private String queueName;
@@ -40,16 +40,4 @@ public class MongoOutboxMessageEntity {
 
     @Version
     private Long version;
-
-    public void markAsPublished() {
-        this.published = true;
-        this.publishedAt = LocalDateTime.now();
-    }
-
-    public void incrementRetries() { this.retryCount++; }
-
-    public void markAsFailed(String errorMessage) {
-        this.errorMessage = errorMessage;
-        this.incrementRetries();
-    }
 }

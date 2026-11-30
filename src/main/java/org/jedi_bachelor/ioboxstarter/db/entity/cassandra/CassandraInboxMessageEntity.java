@@ -1,32 +1,35 @@
 package org.jedi_bachelor.ioboxstarter.db.entity.cassandra;
 
-import lombok.Getter;
-import lombok.Setter;
-import org.springframework.data.cassandra.core.mapping.PrimaryKey;
-import org.springframework.data.cassandra.core.mapping.Table;
-
 import java.time.LocalDateTime;
 import java.util.UUID;
+import lombok.Getter;
+import lombok.Setter;
+import org.jedi_bachelor.ioboxstarter.db.status.InboxMessageStatus;
+import org.springframework.data.cassandra.core.cql.PrimaryKeyType;
+import org.springframework.data.cassandra.core.mapping.Column;
+import org.springframework.data.cassandra.core.mapping.PrimaryKeyColumn;
+import org.springframework.data.cassandra.core.mapping.Table;
 
 @Table("inbox_messages")
 @Getter
 @Setter
 public class CassandraInboxMessageEntity {
 
-    @PrimaryKey
+    @Column("id")
     private String id = UUID.randomUUID().toString();
 
     private String payload;
 
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    @PrimaryKeyColumn(name = "message_id", type = PrimaryKeyType.PARTITIONED)
     private String messageId = UUID.randomUUID().toString();
 
     private String queueName;
 
     private String groupId = "default";
 
-    private boolean processed = false;
+    private InboxMessageStatus status = InboxMessageStatus.NEW;
 
     private LocalDateTime processedAt;
 
@@ -35,18 +38,4 @@ public class CassandraInboxMessageEntity {
     private int retryCount = 0;
 
     private Long version;
-
-    public void markAsProcessed() {
-        this.processed = true;
-        this.processedAt = LocalDateTime.now();
-    }
-
-    public void markAsFailed(String errorMessage) {
-        this.errorMessage = errorMessage;
-        this.incrementRetries();
-    }
-
-    public void incrementRetries() {
-        this.retryCount++;
-    }
 }

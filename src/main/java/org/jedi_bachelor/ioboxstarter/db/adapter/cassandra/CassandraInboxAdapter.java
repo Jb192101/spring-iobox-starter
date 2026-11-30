@@ -1,63 +1,93 @@
 package org.jedi_bachelor.ioboxstarter.db.adapter.cassandra;
 
-import lombok.RequiredArgsConstructor;
-import org.jedi_bachelor.ioboxstarter.db.domain.InboxMessage;
-import org.jedi_bachelor.ioboxstarter.db.port.PortInboxRepository;
-import org.jedi_bachelor.ioboxstarter.db.repository.cassandra.CassandraInboxRepository;
-
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import org.jedi_bachelor.ioboxstarter.db.domain.InboxMessage;
+import org.jedi_bachelor.ioboxstarter.db.entity.cassandra.CassandraInboxIndexEntity;
+import org.jedi_bachelor.ioboxstarter.db.entity.cassandra.CassandraInboxMessageEntity;
+import org.jedi_bachelor.ioboxstarter.db.port.PortInboxRepository;
+import org.jedi_bachelor.ioboxstarter.db.repository.cassandra.CassandraInboxIndexRepository;
+import org.jedi_bachelor.ioboxstarter.db.repository.cassandra.CassandraInboxRepository;
+import org.jedi_bachelor.ioboxstarter.db.status.InboxMessageStatus;
 
 @RequiredArgsConstructor
 public final class CassandraInboxAdapter implements PortInboxRepository {
 
-    private final CassandraInboxRepository repository;
+  private final CassandraInboxRepository repository;
 
-    private final CassandraInboxMapper mapper;
+  private final CassandraInboxIndexRepository indexRepository;
 
-    @Override
-    public List<InboxMessage> findUnprocessedMessages() {
-        return repository.findUnprocessed().stream()
-                .map(mapper::toDomain).toList();
+  @Override
+  public List<InboxMessage> findUnprocessedMessages() {
+    List<String> messageIds = new ArrayList<>();
+    messageIds.addAll(indexRepository.findByStatus(InboxMessageStatus.NEW).stream()
+            .map(CassandraInboxIndexEntity::getMessageId).toList());
+    messageIds.addAll(indexRepository.findByStatus(InboxMessageStatus.FAILED).stream()
+            .map(CassandraInboxIndexEntity::getMessageId).toList());
+
+    List<CassandraInboxMessageEntity> result = new ArrayList<>();
+    for (String id : messageIds) {
+      repository.findByMessageId(id).ifPresent(result::add);
     }
 
-    @Override
-    public List<InboxMessage> findUnprocessedByQueue(String queueName) {
-        return repository.findUnprocessedByQueue(queueName).stream()
-                .map(mapper::toDomain).toList();
+    return result.stream().map(CassandraInboxMappingUtil::toDomain).toList();
+  }
+
+  @Override
+  public Optional<InboxMessage> findByMessageId(String messageId) {
+    return repository.findByMessageId(messageId).map(CassandraInboxMappingUtil::toDomain);
+  }
+
+  @Override
+  public InboxMessage save(InboxMessage message) {
+    Optional<InboxMessage> oldMessageOpt = findByMessageId(message.getMessageId());
+
+    if (oldMessageOpt.isPresent() && !oldMessageOpt.get().getStatus().equals(message.getStatus())) {
+      InboxMessage old = oldMessageOpt.get();
+      indexRepository.delete(new CassandraInboxIndexEntity(
+              old.getStatus(),
+              old.getCreatedAt(),
+              old.getMessageId()
+      ));
     }
 
-    @Override
-    public Optional<InboxMessage> findByMessageId(String messageId) {
-        return repository.findByMessageId(messageId).map(mapper::toDomain);
-    }
+    CassandraInboxMessageEntity entity = CassandraInboxMappingUtil.toEntity(message);
+    CassandraInboxMessageEntity savedEntity = repository.save(entity);
 
-    @Override
-    public int deleteProcessedOlderThan(LocalDateTime olderThan) {
-        // Удаление через TTL
-        throw new UnsupportedOperationException("Realisation based on TTL");
-    }
+    indexRepository.save(new CassandraInboxIndexEntity(
+            savedEntity.getStatus(),
+            savedEntity.getCreatedAt(),
+            savedEntity.getMessageId()
+    ));
 
-    @Override
-    public int deleteFailedMessages(int maxRetries) {
-        // Удаление через TTL.
-        throw new UnsupportedOperationException("Realisation based on TTL");
-    }
+    return CassandraInboxMappingUtil.toDomain(savedEntity);
+  }
 
-    @Override
-    public InboxMessage save(InboxMessage message) {
-        return mapper.toDomain(repository.save(mapper.toEntity(message)));
-    }
+  @Override
+  public void delete(InboxMessage message) {
+    repository.deleteById(message.getMessageId());
+    indexRepository.delete(new CassandraInboxIndexEntity(
+            message.getStatus(),
+            message.getCreatedAt(),
+            message.getMessageId()
+    ));
+  }
 
-    @Override
-    public void delete(InboxMessage message) {
-        repository.deleteById(message.getId());
-    }
+  @Override
+  public List<InboxMessage> findAll() {
+    return repository.findAll().stream().map(CassandraInboxMappingUtil::toDomain).toList();
+  }
 
-    @Override
-    public List<InboxMessage> findAll() {
-        return repository.findAll().stream()
-                .map(mapper::toDomain).toList();
-    }
+  @Override
+  public int deleteProcessedOlderThan(LocalDateTime olderThan) {
+    throw new UnsupportedOperationException("Realisation based on TTL");
+  }
+
+  @Override
+  public int deleteFailedMessages(int maxRetries) {
+    throw new UnsupportedOperationException("Realisation based on TTL");
+  }
 }

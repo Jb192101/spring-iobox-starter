@@ -2,19 +2,17 @@ package org.jedi_bachelor.ioboxstarter.scheduler;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
+import org.jedi_bachelor.ioboxstarter.constants.MeterConstants;
 import org.jedi_bachelor.ioboxstarter.db.domain.InboxMessage;
-import org.jedi_bachelor.ioboxstarter.db.port.PortInboxRepository;
 import org.jedi_bachelor.ioboxstarter.properties.InboxProperties;
-import org.jedi_bachelor.ioboxstarter.service.InboxProcessor;
+import org.jedi_bachelor.ioboxstarter.service.InboxService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -29,116 +27,111 @@ import java.util.stream.Collectors;
 @Slf4j
 public class InboxScheduler {
 
-    private final InboxProcessor inboxProcessor;
+  private final InboxService inboxService;
 
-    private final PortInboxRepository inboxRepository;
+  private final InboxProperties properties;
 
-    private final InboxProperties properties;
+  private final Counter inboxProcessedCounter;
 
-    private final Counter inboxProcessedCounter;
+  private final ExecutorService threadPoolExecutor;
 
-    private ExecutorService threadPoolExecutor;
+  public InboxScheduler(
+      InboxService inboxService, InboxProperties properties, MeterRegistry meterRegistry) {
+    this.inboxService = inboxService;
+    this.properties = properties;
 
-    public InboxScheduler(InboxProcessor inboxProcessor, PortInboxRepository inboxRepository, InboxProperties properties, MeterRegistry meterRegistry) {
-        this.inboxProcessor = inboxProcessor;
-        this.inboxRepository = inboxRepository;
-        this.properties = properties;
+    this.inboxProcessedCounter = meterRegistry.counter(MeterConstants.SPRING_INBOX_MESSAGE_AMOUNT_NAME);
 
-        this.inboxProcessedCounter = meterRegistry.counter("spring.iobox.inbox.message.amount");
-    }
+    this.threadPoolExecutor =
+        Executors.newFixedThreadPool(properties.getScheduler().getConcurrencyLevel());
+  }
 
-    @PostConstruct
-    public void postConstruct() {
-        this.threadPoolExecutor = Executors.newFixedThreadPool(properties.getScheduler().getConcurrencyLevel());
-    }
+  @Scheduled(fixedDelayString = "${inbox.scheduler.interval:5000}")
+  @SchedulerLock(
+      name = "InboxScheduler_processInboxMessages",
+      lockAtMostFor = "PT10S",
+      lockAtLeastFor = "PT1S")
+  public void processInboxMessages() {
+    long startTime = System.currentTimeMillis();
 
-    @Scheduled(fixedDelayString = "${inbox.scheduler.interval:5000}")
-    @SchedulerLock(
-            name = "InboxScheduler_processInboxMessages",
-            lockAtMostFor = "PT10S",
-            lockAtLeastFor = "PT1S"
-    )
-    public void processInboxMessages() {
-        if (!properties.getEnabled()) {
-            return;
-        }
+    try {
+      List<InboxMessage> messages = inboxService.findUnprocessedMessages();
 
-        long startTime = System.currentTimeMillis();
+      if (messages.isEmpty()) {
+        log.debug("No unprocessed inbox messages");
+        return;
+      }
 
-        try {
-            List<InboxMessage> messages = inboxRepository.findUnprocessedMessages();
+      Map<String, List<InboxMessage>> buckets =
+          messages.stream().collect(Collectors.groupingBy(InboxMessage::getQueueName));
 
-            if (messages.isEmpty()) {
-                log.debug("No unprocessed inbox messages");
-                return;
-            }
+      log.info("Found {} unprocessed inbox messages", messages.size());
 
-            Map<Integer, List<InboxMessage>> buckets = messages.stream()
-                            .collect(Collectors.groupingBy(m -> Math.abs(m.getQueueName().hashCode() % properties.getScheduler().getConcurrencyLevel())));
+      final AtomicInteger processed = new AtomicInteger(0);
+      List<Future<?>> futures = new ArrayList<>();
 
-            log.info("Found {} unprocessed inbox messages", messages.size());
-
-            final AtomicInteger processed = new AtomicInteger(0);
-            List<Future<?>> futures = new ArrayList<>();
-
-            buckets.values().forEach(bucket -> futures.add(threadPoolExecutor.submit(() -> {
-                        for (InboxMessage message : bucket) {
-                            if (inboxProcessor.process(message)) {
+      buckets
+          .values()
+          .forEach(
+              bucket ->
+                  futures.add(
+                      threadPoolExecutor.submit(
+                          () -> {
+                            for (InboxMessage message : bucket) {
+                              if (inboxService.process(message)) {
                                 processed.incrementAndGet();
                                 inboxProcessedCounter.increment();
+                              }
                             }
-                        }
-                    })
-                )
-            );
+                          }
+                          )
+                  )
+          );
 
-            for(Future<?> future : futures) {
-                try {
-                    future.get();
-                } catch (Exception e) {
-                    log.error("Error while waiting for task completion", e);
-                }
-            }
-
-            log.info("Processed {} out of {} messages", processed, messages.size());
-
+      for (Future<?> future : futures) {
+        try {
+          future.get();
         } catch (Exception e) {
-            log.error("Error in inbox scheduler", e);
-        } finally {
-            long duration = System.currentTimeMillis() - startTime;
-            log.debug("Inbox processing cycle took {} ms", duration);
+          log.error("Error while waiting for task completion", e);
         }
+      }
+
+      log.info("Processed {} out of {} messages", processed, messages.size());
+
+    } catch (Exception e) {
+      log.error("Error in inbox scheduler", e);
+    } finally {
+      long duration = System.currentTimeMillis() - startTime;
+      log.debug("Inbox processing cycle took {} ms", duration);
+    }
+  }
+
+  @Scheduled(cron = "${inbox.scheduler.cleanup-cron:0 0 3 * * *}")
+  public void cleanupOldMessages() {
+    if (!properties.getEnabled()) {
+      return;
     }
 
-    @Scheduled(cron = "${inbox.scheduler.cleanup-cron:0 0 3 * * *}")
-    public void cleanupOldMessages() {
-        if (!properties.getEnabled()) {
-            return;
-        }
+    log.info("Starting inbox cleanup");
 
-        log.info("Starting inbox cleanup");
+    LocalDateTime olderThan = LocalDateTime.now().minusDays(properties.getRetentionDays());
 
-        LocalDateTime olderThan = LocalDateTime.now()
-                .minus(properties.getRetentionDays(), ChronoUnit.DAYS);
+    inboxService.deleteProcessedOlderThan(olderThan);
+    inboxService.deleteFailedMessages(properties.getMaxRetries());
 
-        inboxRepository.deleteProcessedOlderThan(olderThan);
-        inboxRepository.deleteFailedMessages(properties.getMaxRetries());
+    log.info("Inbox cleanup completed");
+  }
 
-        log.info("Inbox cleanup completed");
+  @PreDestroy
+  public void preDestroy() {
+    this.threadPoolExecutor.shutdown();
+    try {
+      if (!this.threadPoolExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
+        this.threadPoolExecutor.shutdownNow();
+      }
+    } catch (InterruptedException e) {
+      this.threadPoolExecutor.shutdownNow();
+      Thread.currentThread().interrupt();
     }
-
-    @PreDestroy
-    public void preDestroy() {
-        if (this.threadPoolExecutor != null) {
-            this.threadPoolExecutor.shutdown();
-            try {
-                if (!this.threadPoolExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
-                    this.threadPoolExecutor.shutdownNow();
-                }
-            } catch (InterruptedException e) {
-                this.threadPoolExecutor.shutdownNow();
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
+  }
 }
