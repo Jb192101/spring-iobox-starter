@@ -3,7 +3,9 @@ package org.jedi_bachelor.ioboxstarter.db.entity.cassandra;
 import lombok.Getter;
 import lombok.Setter;
 import org.jedi_bachelor.ioboxstarter.db.status.OutboxMessageStatus;
-import org.springframework.data.cassandra.core.mapping.PrimaryKey;
+import org.springframework.data.cassandra.core.cql.PrimaryKeyType;
+import org.springframework.data.cassandra.core.mapping.Column;
+import org.springframework.data.cassandra.core.mapping.PrimaryKeyColumn;
 import org.springframework.data.cassandra.core.mapping.Table;
 
 import java.time.LocalDateTime;
@@ -14,8 +16,10 @@ import java.util.UUID;
 @Setter
 public class CassandraOutboxMessageEntity {
 
-  @PrimaryKey private String id = UUID.randomUUID().toString();
+  @Column("id")
+  private String id = UUID.randomUUID().toString();
 
+  @PrimaryKeyColumn(name = "message_id", type = PrimaryKeyType.PARTITIONED)
   private String messageId = UUID.randomUUID().toString();
 
   private String queueName;

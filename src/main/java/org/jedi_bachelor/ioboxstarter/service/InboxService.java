@@ -173,7 +173,7 @@ public class InboxService {
                 return false;
             }
 
-            if (registry.hasListeners(message.getQueueName())) {
+            if (!registry.hasListeners(message.getQueueName())) {
                 log.warn("No handlers found for queue: {}", message.getQueueName());
                 message.setErrorMessage("No handlers found for queue: " + message.getQueueName());
                 sendToDeadLetter(message);

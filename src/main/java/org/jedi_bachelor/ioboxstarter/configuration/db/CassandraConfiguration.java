@@ -4,8 +4,11 @@ import org.jedi_bachelor.ioboxstarter.db.adapter.cassandra.*;
 import org.jedi_bachelor.ioboxstarter.db.port.PortDlqRepository;
 import org.jedi_bachelor.ioboxstarter.db.port.PortInboxRepository;
 import org.jedi_bachelor.ioboxstarter.db.port.PortOutboxRepository;
+import org.jedi_bachelor.ioboxstarter.db.repository.cassandra.CassandraDlqIndexRepository;
 import org.jedi_bachelor.ioboxstarter.db.repository.cassandra.CassandraDlqRepository;
+import org.jedi_bachelor.ioboxstarter.db.repository.cassandra.CassandraInboxIndexRepository;
 import org.jedi_bachelor.ioboxstarter.db.repository.cassandra.CassandraInboxRepository;
+import org.jedi_bachelor.ioboxstarter.db.repository.cassandra.CassandraOutboxIndexRepository;
 import org.jedi_bachelor.ioboxstarter.db.repository.cassandra.CassandraOutboxRepository;
 import org.jedi_bachelor.ioboxstarter.db.transaction.CassandraIoboxTransactionManager;
 import org.jedi_bachelor.ioboxstarter.db.transaction.IoboxTransactionManager;
@@ -26,8 +29,8 @@ import org.springframework.data.cassandra.repository.config.EnableCassandraRepos
 public class CassandraConfiguration {
 
   @Bean
-  public PortOutboxRepository portCassandraOutboxRepository(CassandraOutboxRepository repository) {
-    return new CassandraOutboxAdapter(repository);
+  public PortOutboxRepository portCassandraOutboxRepository(CassandraOutboxRepository repository, CassandraOutboxIndexRepository indexRepository) {
+    return new CassandraOutboxAdapter(repository, indexRepository);
   }
 
   @Bean
@@ -36,14 +39,14 @@ public class CassandraConfiguration {
   }
 
   @Bean
-  public PortInboxRepository portCassandraInboxRepository(CassandraInboxRepository repository) {
-    return new CassandraInboxAdapter(repository);
+  public PortInboxRepository portCassandraInboxRepository(CassandraInboxRepository repository, CassandraInboxIndexRepository indexRepository) {
+    return new CassandraInboxAdapter(repository, indexRepository);
   }
 
   @Bean
   @ConditionalOnProperty(name = "iobox.dlq.enabled", havingValue = "true")
-  public PortDlqRepository portCassandraDlqRepository(CassandraDlqRepository repository) {
-    return new CassandraDlqAdapter(repository);
+  public PortDlqRepository portCassandraDlqRepository(CassandraDlqRepository repository, CassandraDlqIndexRepository indexRepository) {
+    return new CassandraDlqAdapter(repository, indexRepository);
   }
 
   @Bean

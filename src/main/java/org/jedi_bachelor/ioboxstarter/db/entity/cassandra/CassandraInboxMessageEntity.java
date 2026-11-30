@@ -5,7 +5,9 @@ import java.util.UUID;
 import lombok.Getter;
 import lombok.Setter;
 import org.jedi_bachelor.ioboxstarter.db.status.InboxMessageStatus;
-import org.springframework.data.cassandra.core.mapping.PrimaryKey;
+import org.springframework.data.cassandra.core.cql.PrimaryKeyType;
+import org.springframework.data.cassandra.core.mapping.Column;
+import org.springframework.data.cassandra.core.mapping.PrimaryKeyColumn;
 import org.springframework.data.cassandra.core.mapping.Table;
 
 @Table("inbox_messages")
@@ -13,13 +15,14 @@ import org.springframework.data.cassandra.core.mapping.Table;
 @Setter
 public class CassandraInboxMessageEntity {
 
-    @PrimaryKey
+    @Column("id")
     private String id = UUID.randomUUID().toString();
 
     private String payload;
 
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    @PrimaryKeyColumn(name = "message_id", type = PrimaryKeyType.PARTITIONED)
     private String messageId = UUID.randomUUID().toString();
 
     private String queueName;
