@@ -46,9 +46,7 @@ public final class OutboxContextManager {
    */
   public <T> void save(@NotNull T message) {
     Objects.requireNonNull(message, "Message can't be null");
-    if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-      log.warn("Method save() called outside transaction! This can lead to data inconsistencies");
-    }
+    checkTransactionProxy();
 
     OutboxEntity annotation = message.getClass().getAnnotation(OutboxEntity.class);
     if (annotation == null) {
@@ -75,6 +73,8 @@ public final class OutboxContextManager {
     Objects.requireNonNull(message, "Outbox message can't be null");
     Objects.requireNonNull(topic, "Queue name can't be null");
 
+    checkTransactionProxy();
+
     try {
       String payload = objectMapper.writeValueAsString(message);
 
@@ -84,6 +84,12 @@ public final class OutboxContextManager {
     } catch (Exception e) {
       log.error("Failed to save outbox message", e);
       throw new RuntimeException("Failed to save outbox message", e);
+    }
+  }
+
+  private void checkTransactionProxy() {
+    if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+      log.warn("Method save() called outside transaction! This can lead to data inconsistencies");
     }
   }
 }
